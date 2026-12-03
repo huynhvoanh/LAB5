@@ -1,0 +1,50 @@
+\documentclass{hcmut-report}
+\usepackage{array,float,listings,xcolor,tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.multipart}
+
+\emergencystretch=3em
+
+\colorlet{codebackground}{magenta!10}
+\definecolor{codebasic}{RGB}{106,106,106}
+\definecolor{codeidentifier}{RGB}{0,0,0}
+\definecolor{codecomment}{RGB}{0,136,0}
+\definecolor{codestring}{RGB}{187,68,68}
+\definecolor{codekeyword}{RGB}{170,34,255}
+\lstset{
+    language=C,
+    basicstyle=\color{codebasic}\footnotesize\ttfamily,
+    identifierstyle=\color{codeidentifier},
+    commentstyle=\color{codecomment}\itshape,
+    stringstyle=\color{codestring},
+    keywordstyle=\color{codekeyword},
+    backgroundcolor=\color{codebackground},
+    numbers=left,
+    numberstyle=\tiny,
+    numbersep=4pt,
+    xleftmargin=10pt,
+    xrightmargin=4pt,
+    frame=lines,
+    breaklines=true,
+    breakatwhitespace=true,
+    columns=fullflexible,
+    keepspaces=true,
+    showstringspaces=false,
+    tabsize=2
+}
+\lstnewenvironment{code}{\singlespacing}{}
+
+\coursename{Microprocessors and Microcontrollers}
+\reporttype{Report Lab 5}
+\title{Flow and Error Control in Communication}
+\advisor{Phan Văn Sỹ}
+\stuname{Huỳnh Võ Quỳnh Anh - 2452043}
+\reportplace{Ho Chi Minh City}
+\reporttime{November 2026}
+
+\begin{document}
+\coverpage
+\tableofcontents
+\clearpage
+\input{chapters/lab5_reports}
+
+\end{document}

@@ -1,0 +1,558 @@
+\section{Project Overview}
+
+This report presents the formal Moore finite-automaton design, modular STM32 implementation, and Proteus simulation results for \textbf{Section 6} of Lab 5. The protocol between the \texttt{STM32F103C6} (\texttt{USART2} at \texttt{9600-8-N-1}, \texttt{ADC1\_IN0} on \texttt{PA0}, and \texttt{TIM2} at $10\text{ ms}$) and the Proteus Virtual Terminal operates as follows:
+\begin{itemize}
+    \item The user sends \texttt{!RST\#} from the console to request a new sensor reading.
+    \item The STM32 samples \texttt{ADC\_value} from \texttt{ADC1} and responds in the format \texttt{!ADC=1234\#}.
+    \item The user terminates the session by sending \texttt{!OK\#}.
+    \item While waiting for \texttt{!OK\#}, if a $3\text{ s}$ ($3000\text{ ms}$) timeout expires (or an invalid command is entered), the STM32 retransmits \texttt{!ADC=<value>\#} while \textbf{keeping the previous packet's \texttt{ADC\_value}} unchanged.
+\end{itemize}
+
+\section{Finite State Machine Design}
+
+As required by Section 6.2 of the lab manual, the system is decomposed into two independent finite-state machines in separate modules. To align strictly with automata theory, \textbf{both} controllers are formulated as \textbf{pure deterministic Moore machines} where every output $\lambda(q)$ depends solely on the current state, with explicit \textbf{accepting states} $F_1$ (double circles) in the command parser and no auxiliary string buffer or \texttt{strcmp()} calls.
+
+\subsection{FSM 1: Command Parser (\texttt{command\_parser\_fsm})}
+Formally, the command parser is a deterministic Moore machine with accepting states, $M_1 = (Q_1, \Sigma_1, \Omega_1, \delta_1, \lambda_1, q_0, F_1)$, accepting the regular language:
+\[
+    L(M_1) = \{w \in \Sigma_1^* \mid \hat{\delta}_1(q_0, w) \in F_1\} = \Sigma_1^*(\texttt{!RST\#} \mid \texttt{!OK\#})
+\]
+\begin{itemize}
+    \item \textbf{State set $Q_1$ (10 states, provably minimal under Moore equivalence):}
+    \begin{itemize}
+        \item Prefix states with silent output $\lambda_1(q) = \varepsilon$: $q_0 = \texttt{PARSER\_INIT}$, $q_1 = \texttt{PARSER\_GOT\_START}$ (\texttt{"!"}), $q_2 = \texttt{PARSER\_GOT\_R}$ (\texttt{"!R"}), $q_3 = \texttt{PARSER\_GOT\_RS}$ (\texttt{"!RS"}), $q_4 = \texttt{PARSER\_GOT\_RST}$ (\texttt{"!RST"}), $q_5 = \texttt{PARSER\_GOT\_O}$ (\texttt{"!O"}), $q_6 = \texttt{PARSER\_GOT\_OK}$ (\texttt{"!OK"}).
+        \item \textbf{Accepting states $F_1 = \{q_7, q_8\}$ (double circles):} $q_7 = \texttt{PARSER\_ACCEPT\_RST}$ with $\lambda_1(q_7) = (\texttt{CMD\_RST}, 1)$, and $q_8 = \texttt{PARSER\_ACCEPT\_OK}$ with $\lambda_1(q_8) = (\texttt{CMD\_OK}, 1)$.
+        \item \textbf{Invalid-terminator state ($q_9 \notin F_1$):} $q_9 = \texttt{PARSER\_INVALID}$ with $\lambda_1(q_9) = (\texttt{CMD\_NONE}, 1)$, reached on an unmatched \texttt{'\#'}, \texttt{'\textbackslash r'}, or \texttt{'\textbackslash n'} so FSM 2 can retransmit immediately during \texttt{UART\_WAIT\_OK}.
+    \end{itemize}
+    \item \textbf{Input alphabet $\Sigma_1$:} ASCII bytes read from the 30-byte circular buffer \texttt{buffer[]} via \texttt{read\_index}.
+    \item \textbf{Output alphabet $\Omega_1$:} $\{\varepsilon,\ (\texttt{CMD\_RST}, 1),\ (\texttt{CMD\_OK}, 1),\ (\texttt{CMD\_NONE}, 1)\}$, evaluated solely from \texttt{parser\_status} right after each transition $\delta_1(q, c)$.
+    \item \textbf{Restart and continuation invariant:} From \emph{every} state $q \in Q_1$ (including $q_7, q_8, q_9$), input \texttt{'!'} transitions directly to $q_1$, seamlessly handling noisy prefixes (\texttt{!!!!RST\#}) and back-to-back frames (\texttt{!RST\#!OK\#}). Although $q_0, q_7, q_8, q_9$ share identical outgoing transitions, they cannot be merged because their Moore outputs $\lambda_1$ are pairwise distinct.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \resizebox{0.99\linewidth}{!}{%
+    \begin{tikzpicture}[
+        >=Stealth,
+        state/.style={circle, draw, thick, minimum size=1.52cm, align=center, font=\scriptsize\bfseries, fill=blue!8},
+        accept/.style={circle, draw, thick, double, double distance=2pt, minimum size=1.52cm, align=center, font=\scriptsize\bfseries, fill=green!14},
+        invalid/.style={circle, draw, thick, minimum size=1.52cm, align=center, font=\scriptsize\bfseries, fill=orange!14},
+        every edge/.style={draw, ->, thick}
+    ]
+        % Nodes (Moore convention: state name + output inside each circle)
+        \node[state]   (q0) at (0, 0)      {$q_0$\\\texttt{INIT}\\$\varepsilon$};
+        \node[state]   (q1) at (2.9, 0)    {$q_1$\\\texttt{!}\\$\varepsilon$};
+        \node[state]   (q2) at (5.6, 2.3)  {$q_2$\\\texttt{!R}\\$\varepsilon$};
+        \node[state]   (q3) at (8.4, 2.3)  {$q_3$\\\texttt{!RS}\\$\varepsilon$};
+        \node[state]   (q4) at (11.2, 2.3) {$q_4$\\\texttt{!RST}\\$\varepsilon$};
+        \node[accept]  (q7) at (14.2, 2.3) {$q_7 \in F_1$\\\texttt{RST, 1}};
+        \node[state]   (q5) at (5.6, -1.5) {$q_5$\\\texttt{!O}\\$\varepsilon$};
+        \node[state]   (q6) at (8.4, -1.5) {$q_6$\\\texttt{!OK}\\$\varepsilon$};
+        \node[accept]  (q8) at (11.4, -1.5){$q_8 \in F_1$\\\texttt{OK, 1}};
+        \node[invalid] (q9) at (2.9, -3.5) {$q_9$\\\texttt{NONE, 1}};
+
+        % Initial state arrow
+        \draw[->, thick] (-1.65, 0) -- (q0.west);
+
+        % q0 and q9 transitions (inputs ONLY on edges -- pure Moore)
+        \path (q0) edge[out=120, in=160, loop, looseness=4.5] node[above left=1pt, font=\scriptsize] {other} (q0);
+        \path (q0) edge node[above=2pt, font=\scriptsize] {\texttt{'!'}} (q1);
+        \path (q0) edge[bend right=18] node[below left=1pt, font=\scriptsize] {\texttt{'\#'/'\textbackslash r'/'\textbackslash n'}} (q9);
+        \path (q9) edge[bend right=18] node[above right=-1pt, font=\scriptsize] {other} (q0);
+        \path (q9) edge node[right=2pt, font=\scriptsize] {\texttt{'!'}} (q1);
+        \path (q9) edge[loop below, looseness=4.5] node[below=2pt, font=\scriptsize] {\texttt{'\#'/'\textbackslash r'/'\textbackslash n'}} (q9);
+
+        % q1 self-loop and RST branch
+        \path (q1) edge[out=110, in=70, loop, looseness=4.5] node[above=2pt, font=\scriptsize] {\texttt{'!'}} (q1);
+        \path (q1) edge[bend left=12] node[pos=0.55, below right=1pt, font=\scriptsize] {\texttt{'R'}} (q2);
+        \path (q2) edge node[above=2pt, font=\scriptsize] {\texttt{'S'}} (q3);
+        \path (q3) edge node[above=2pt, font=\scriptsize] {\texttt{'T'}} (q4);
+        \path (q4) edge node[above=2pt, font=\scriptsize] {\texttt{'\#'}} (q7);
+
+        % OK branch
+        \path (q1) edge[bend right=12] node[pos=0.55, above right=1pt, font=\scriptsize] {\texttt{'O'}} (q5);
+        \path (q5) edge node[above=2pt, font=\scriptsize] {\texttt{'K'}} (q6);
+        \path (q6) edge node[above=2pt, font=\scriptsize] {\texttt{'\#'}} (q8);
+
+        % Standard automata shorthand box for implicit reset/restart transitions
+        \node[draw=gray!70, dashed, rounded corners=4pt, fill=gray!6, font=\scriptsize, align=left] at (10.5, -3.75) {%
+            \textbf{Implicit transitions from $q_1$--$q_8$ (Moore inputs only):}\\
+            $\bullet$ Input \texttt{'!'} $\to q_1$ (handles \texttt{!!!!RST\#} and \texttt{!RST\#!OK\#})\\
+            $\bullet$ Unmatched \texttt{'\#'/'\textbackslash r'/'\textbackslash n'} $\to q_9$ (\texttt{PARSER\_INVALID})\\
+            $\bullet$ All other unmatched inputs $\to q_0$ (\texttt{PARSER\_INIT})\\
+            $\bullet$ Double circles $F_1 = \{q_7, q_8\}$ denote \textbf{accepting states}%
+        };
+    \end{tikzpicture}%
+    }
+    \caption{Minimal 10-state Moore automaton diagram with accepting states $F_1 = \{q_7, q_8\}$ for \texttt{command\_parser\_fsm()}.}
+    \label{fig:cmd_parser_fsm}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \caption{Complete Moore transition ($\delta_1$) and state-output ($\lambda_1$) table of \texttt{command\_parser\_fsm()}. Asterisk ($^*$) marks accepting states $F_1 = \{q_7, q_8\}$.}
+    \label{tab:parser_table}
+    \small
+    \setlength{\tabcolsep}{4pt}
+    \begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.25cm}>{\raggedright\arraybackslash}p{1.9cm}>{\raggedright\arraybackslash}p{3.5cm}>{\raggedright\arraybackslash}p{0.9cm}>{\raggedright\arraybackslash}p{2.75cm}>{\raggedright\arraybackslash}p{1.2cm}@{}}
+        \toprule
+        \textbf{State $q$} & \textbf{Output $\lambda_1(q)$} & \textbf{Matched Input} & \textbf{\texttt{'!'}} & \textbf{Unmatched \texttt{'\#'/'\textbackslash r'/'\textbackslash n'}} & \textbf{Other} \\
+        \midrule
+        $q_0$ (\texttt{INIT}) & $\varepsilon$ & \texttt{'!'} $\to q_1$ & $q_1$ & $q_9$ & $q_0$ \\
+        $q_1$ (\texttt{GOT\_START}) & $\varepsilon$ & \texttt{'R'} $\to q_2$,\ \texttt{'O'} $\to q_5$ & $q_1$ & $q_9$ & $q_0$ \\
+        $q_2$ (\texttt{GOT\_R}) & $\varepsilon$ & \texttt{'S'} $\to q_3$ & $q_1$ & $q_9$ & $q_0$ \\
+        $q_3$ (\texttt{GOT\_RS}) & $\varepsilon$ & \texttt{'T'} $\to q_4$ & $q_1$ & $q_9$ & $q_0$ \\
+        $q_4$ (\texttt{GOT\_RST}) & $\varepsilon$ & \texttt{'\#'} $\to q_7$ & $q_1$ & $q_9$ & $q_0$ \\
+        $q_5$ (\texttt{GOT\_O}) & $\varepsilon$ & \texttt{'K'} $\to q_6$ & $q_1$ & $q_9$ & $q_0$ \\
+        $q_6$ (\texttt{GOT\_OK}) & $\varepsilon$ & \texttt{'\#'} $\to q_8$ & $q_1$ & $q_9$ & $q_0$ \\
+        $q_7^*$ (\texttt{ACCEPT\_RST}) & $(\texttt{RST}, 1)$ & --- & $q_1$ & $q_9$ & $q_0$ \\
+        $q_8^*$ (\texttt{ACCEPT\_OK}) & $(\texttt{OK}, 1)$ & --- & $q_1$ & $q_9$ & $q_0$ \\
+        $q_9$ (\texttt{INVALID}) & $(\texttt{NONE}, 1)$ & --- & $q_1$ & $q_9$ & $q_0$ \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\clearpage
+\subsection{FSM 2: UART Communication (\texttt{uart\_communiation\_fsm})}
+To keep the entire firmware strictly Moore, ADC sampling is separated into its own dedicated state $s_1 = \texttt{UART\_READ\_ADC}$. Formally, $M_2 = (Q_2, \Sigma_2, \Omega_2, \delta_2, \lambda_2, s_0)$ is a 4-state Moore automaton with $s_0 = \texttt{UART\_WAIT\_RST}$. Every hardware action (\texttt{HAL\_ADC\_GetValue}, \texttt{HAL\_UART\_Transmit}, \texttt{setTimer1}) belongs purely to a state output $\lambda_2(s)$; retransmission from $s_3$ loops directly back to $s_2$, bypassing $s_1$ so the previous \texttt{ADC\_value} is structurally guaranteed to remain unchanged.
+
+\begin{figure}[H]
+    \centering
+    \resizebox{0.95\linewidth}{!}{%
+    \begin{tikzpicture}[
+        >=Stealth,
+        mstate/.style={circle split, draw, thick, minimum size=2.85cm, align=center, font=\scriptsize, fill=green!10},
+        every edge/.style={draw, ->, thick}
+    ]
+        \node[mstate]                (S0) at (0, 0)     {\textbf{$s_0$}\\\texttt{WAIT\_RST}\nodepart{lower}Idle};
+        \node[mstate, fill=blue!10]  (S1) at (8.2, 0)   {\textbf{$s_1$}\\\texttt{READ\_ADC}\nodepart{lower}Read new\\\texttt{ADC\_value}};
+        \node[mstate, fill=orange!12](S2) at (8.2, -5.5){\textbf{$s_2$}\\\texttt{SEND\_ADC}\nodepart{lower}TX \texttt{"!ADC=\%lu\#"}\\\texttt{setTimer1(3000)}};
+        \node[mstate]                (S3) at (0, -5.5)  {\textbf{$s_3$}\\\texttt{WAIT\_OK}\nodepart{lower}Wait ACK /\\$3\text{ s}$ timer};
+
+        \draw[->, thick] (-2.6, 0) -- (S0.west);
+
+        \path (S0) edge[loop above, looseness=4] node[above=2pt, font=\scriptsize] {\texttt{command\_flag == 0} or \texttt{!CMD\_RST}} (S0);
+        \path (S0) edge node[above=3pt, font=\scriptsize] {\texttt{command\_flag == 1 \&\& CMD\_RST}} (S1);
+        \path (S1) edge node[right=4pt, font=\scriptsize, align=left] {Unconditional\\(Auto)} (S2);
+        \path (S2) edge[bend left=18] node[below=3pt, font=\scriptsize] {Unconditional (Auto)} (S3);
+        \path (S3) edge[bend left=18] node[above=3pt, font=\scriptsize, align=center] {\texttt{timer1\_flag == 1} ($3\text{ s}$)\\or (\texttt{command\_flag == 1 \&\& !CMD\_OK})} (S2);
+        \path (S3) edge node[left=4pt, font=\scriptsize, align=right] {\texttt{command\_flag == 1}\\\texttt{\&\& CMD\_OK}} (S0);
+        \path (S3) edge[loop below, looseness=4] node[below=2pt, font=\scriptsize] {\texttt{command\_flag == 0 \&\& timer1\_flag == 0}} (S3);
+    \end{tikzpicture}%
+    }
+    \caption{4-state pure Moore FSM diagram for \texttt{uart\_communiation\_fsm()} using standard Moore split-circle notation (state above, output below).}
+    \label{fig:uart_comm_fsm}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \caption{Pure Moore state-output ($\lambda_2$) and transition ($\delta_2$) table of \texttt{uart\_communiation\_fsm()}.}
+    \label{tab:uart_table}
+    \small
+    \begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.9cm}>{\raggedright\arraybackslash}p{3.9cm}>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}p{2.9cm}@{}}
+        \toprule
+        \textbf{State $s$} & \textbf{Moore Output $\lambda_2(s)$} & \textbf{Input Condition} & \textbf{Next State} \\
+        \midrule
+        $s_0$ (\texttt{WAIT\_RST}) & Idle & \texttt{command\_flag == 1 \&\& CMD\_RST} & $s_1$ (\texttt{READ\_ADC}) \\
+        $s_0$ (\texttt{WAIT\_RST}) & Idle & \texttt{command\_flag == 0} or \texttt{!CMD\_RST} & $s_0$ (\texttt{WAIT\_RST}) \\
+        $s_1$ (\texttt{READ\_ADC}) & Sample new \texttt{ADC\_value} & Unconditional (Auto) & $s_2$ (\texttt{SEND\_ADC}) \\
+        $s_2$ (\texttt{SEND\_ADC}) & Send \texttt{"!ADC=\%lu\#"}; \texttt{setTimer1(3000)} & Unconditional (Auto) & $s_3$ (\texttt{WAIT\_OK}) \\
+        $s_3$ (\texttt{WAIT\_OK}) & Wait ACK / $3\text{ s}$ timer & \texttt{command\_flag == 1 \&\& CMD\_OK} & $s_0$ (\texttt{WAIT\_RST}) \\
+        $s_3$ (\texttt{WAIT\_OK}) & Wait ACK / $3\text{ s}$ timer & \texttt{command\_flag == 1 \&\& !CMD\_OK} & $s_2$ (\texttt{SEND\_ADC}) \\
+        $s_3$ (\texttt{WAIT\_OK}) & Wait ACK / $3\text{ s}$ timer & \texttt{command\_flag == 0 \&\& timer1\_flag == 1} & $s_2$ (\texttt{SEND\_ADC}) \\
+        $s_3$ (\texttt{WAIT\_OK}) & Wait ACK / $3\text{ s}$ timer & \texttt{command\_flag == 0 \&\& timer1\_flag == 0} & $s_3$ (\texttt{WAIT\_OK}) \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\clearpage
+\section{Modular Project Implementation}
+
+The firmware is organized into separated modules under \texttt{Core/Inc} and \texttt{Core/Src}: \texttt{global} (shared state and circular buffer), \texttt{software\_timer} (non-blocking timers driven by a $10\text{ ms}$ \texttt{TIM2} interrupt), \texttt{command\_parser\_fsm} (10-state Moore automaton with accepting states $F_1$), \texttt{uart\_communication\_fsm} (4-state Moore automaton), and \texttt{main}.
+
+\subsection{Shared Definitions (\texttt{global.h} and \texttt{global.c})}
+\begin{code}
+/* Core/Inc/global.h */
+#ifndef INC_GLOBAL_H_
+#define INC_GLOBAL_H_
+
+#include "main.h"
+#include "software_timer.h"
+#include <stdio.h>
+
+#define MAX_BUFFER_SIZE 30
+
+#define CMD_NONE 0
+#define CMD_RST  1
+#define CMD_OK   2
+
+/* Command Parser Pure Moore Automaton states (q0..q9, F1 = {q7, q8}) */
+#define PARSER_INIT       0
+#define PARSER_GOT_START  1
+#define PARSER_GOT_R      2
+#define PARSER_GOT_RS     3
+#define PARSER_GOT_RST    4
+#define PARSER_GOT_O      5
+#define PARSER_GOT_OK     6
+#define PARSER_ACCEPT_RST 7
+#define PARSER_ACCEPT_OK  8
+#define PARSER_INVALID    9
+
+/* UART Communication Pure Moore FSM states (s0..s3) */
+#define UART_WAIT_RST     0
+#define UART_READ_ADC     1
+#define UART_SEND_ADC     2
+#define UART_WAIT_OK      3
+
+extern ADC_HandleTypeDef hadc1;
+extern UART_HandleTypeDef huart2;
+
+extern uint8_t temp;
+extern uint8_t buffer[MAX_BUFFER_SIZE];
+extern uint8_t index_buffer;
+extern volatile uint8_t buffer_flag;
+
+extern uint8_t command_flag;
+extern uint8_t command_data;
+extern int parser_status;
+
+extern int uart_status;
+extern uint32_t ADC_value;
+
+#endif /* INC_GLOBAL_H_ */
+\end{code}
+
+\begin{code}
+/* Core/Src/global.c */
+#include "global.h"
+
+uint8_t temp = 0;
+uint8_t buffer[MAX_BUFFER_SIZE] = {0};
+uint8_t index_buffer = 0;
+volatile uint8_t buffer_flag = 0;
+
+uint8_t command_flag = 0;
+uint8_t command_data = CMD_NONE;
+int parser_status = PARSER_INIT;
+
+int uart_status = UART_WAIT_RST;
+uint32_t ADC_value = 0;
+\end{code}
+
+\subsection{Software Timer (\texttt{software\_timer.c})}
+\texttt{TIM2} (\texttt{Prescaler = 7999}, \texttt{Period = 9} at $8\text{ MHz}$) generates a $10\text{ ms}$ interrupt for two non-blocking timers: \texttt{timer0} ($500\text{ ms}$ LED blink) and \texttt{timer1} ($3000\text{ ms}$ UART ARQ timeout).
+\begin{code}
+/* Core/Src/software_timer.c */
+#include "software_timer.h"
+
+static volatile int timer0_counter = 0;
+static volatile int timer1_counter = 0;
+volatile int timer0_flag = 0;
+volatile int timer1_flag = 0;
+static const int cycle = 10;
+
+void setTimer0(int duration) {
+    timer0_counter = duration / cycle;
+    timer0_flag = 0;
+}
+
+void setTimer1(int duration) {
+    timer1_counter = duration / cycle;
+    timer1_flag = 0;
+}
+
+void timer_run(void) {
+    if (timer0_counter > 0 && --timer0_counter == 0) timer0_flag = 1;
+}
+
+void timer_run1(void) {
+    if (timer1_counter > 0 && --timer1_counter == 0) timer1_flag = 1;
+}
+\end{code}
+
+\subsection{Moore Command Parser (\texttt{command\_parser\_fsm.c})}
+The transition function $\delta_1(q, c)$ and the Moore output function $\lambda_1(q)$ are implemented as two strictly separated \texttt{switch (parser\_status)} blocks.
+\begin{code}
+/* Core/Src/command_parser_fsm.c */
+#include "command_parser_fsm.h"
+
+static uint8_t read_index = 0;
+
+void command_parser_fsm(void) {
+    while (read_index != index_buffer) {
+        uint8_t c = buffer[read_index++];
+        if (read_index >= MAX_BUFFER_SIZE) {
+            read_index = 0;
+        }
+
+        /* 1. Next-state transition function delta_1(parser_status, c) */
+        switch (parser_status) {
+        case PARSER_INIT:
+        case PARSER_ACCEPT_RST:
+        case PARSER_ACCEPT_OK:
+        case PARSER_INVALID:
+            if (c == '!') {
+                parser_status = PARSER_GOT_START;
+            } else if (c == '#' || c == '\r' || c == '\n') {
+                parser_status = PARSER_INVALID;
+            } else {
+                parser_status = PARSER_INIT;
+            }
+            break;
+
+        case PARSER_GOT_START:
+            if (c == 'R') {
+                parser_status = PARSER_GOT_R;
+            } else if (c == 'O') {
+                parser_status = PARSER_GOT_O;
+            } else if (c == '!') {
+                parser_status = PARSER_GOT_START;
+            } else if (c == '#' || c == '\r' || c == '\n') {
+                parser_status = PARSER_INVALID;
+            } else {
+                parser_status = PARSER_INIT;
+            }
+            break;
+
+        case PARSER_GOT_R:
+            if (c == 'S') {
+                parser_status = PARSER_GOT_RS;
+            } else if (c == '!') {
+                parser_status = PARSER_GOT_START;
+            } else if (c == '#' || c == '\r' || c == '\n') {
+                parser_status = PARSER_INVALID;
+            } else {
+                parser_status = PARSER_INIT;
+            }
+            break;
+
+        case PARSER_GOT_RS:
+            if (c == 'T') {
+                parser_status = PARSER_GOT_RST;
+            } else if (c == '!') {
+                parser_status = PARSER_GOT_START;
+            } else if (c == '#' || c == '\r' || c == '\n') {
+                parser_status = PARSER_INVALID;
+            } else {
+                parser_status = PARSER_INIT;
+            }
+            break;
+
+        case PARSER_GOT_RST:
+            if (c == '#') {
+                parser_status = PARSER_ACCEPT_RST;
+            } else if (c == '!') {
+                parser_status = PARSER_GOT_START;
+            } else if (c == '\r' || c == '\n') {
+                parser_status = PARSER_INVALID;
+            } else {
+                parser_status = PARSER_INIT;
+            }
+            break;
+
+        case PARSER_GOT_O:
+            if (c == 'K') {
+                parser_status = PARSER_GOT_OK;
+            } else if (c == '!') {
+                parser_status = PARSER_GOT_START;
+            } else if (c == '#' || c == '\r' || c == '\n') {
+                parser_status = PARSER_INVALID;
+            } else {
+                parser_status = PARSER_INIT;
+            }
+            break;
+
+        case PARSER_GOT_OK:
+            if (c == '#') {
+                parser_status = PARSER_ACCEPT_OK;
+            } else if (c == '!') {
+                parser_status = PARSER_GOT_START;
+            } else if (c == '\r' || c == '\n') {
+                parser_status = PARSER_INVALID;
+            } else {
+                parser_status = PARSER_INIT;
+            }
+            break;
+
+        default:
+            parser_status = PARSER_INIT;
+            break;
+        }
+
+        /* 2. Moore output function lambda_1(parser_status) */
+        switch (parser_status) {
+        case PARSER_ACCEPT_RST:
+            command_data = CMD_RST;
+            command_flag = 1;
+            break;
+
+        case PARSER_ACCEPT_OK:
+            command_data = CMD_OK;
+            command_flag = 1;
+            break;
+
+        case PARSER_INVALID:
+            command_data = CMD_NONE;
+            command_flag = 1;
+            break;
+
+        default:
+            break;
+        }
+    }
+}
+\end{code}
+
+\subsection{Moore UART Communication (\texttt{uart\_communication\_fsm.c})}
+Similarly, \texttt{uart\_communiation\_fsm()} separates the Moore output block $\lambda_2(s)$ from the next-state transition block $\delta_2(s, \text{inputs})$.
+\begin{code}
+/* Core/Src/uart_communication_fsm.c */
+#include "uart_communication_fsm.h"
+
+static char str[30];
+
+void uart_communiation_fsm(void) {
+    /* 1. Moore output function lambda_2(uart_status) */
+    switch (uart_status) {
+    case UART_READ_ADC:
+        ADC_value = HAL_ADC_GetValue(&hadc1);
+        break;
+
+    case UART_SEND_ADC:
+        HAL_UART_Transmit(&huart2, (void *)str,
+                          (uint16_t)sprintf(str, "\r\n!ADC=%lu#\r\n", ADC_value),
+                          1000);
+        setTimer1(3000);
+        break;
+
+    case UART_WAIT_RST:
+    case UART_WAIT_OK:
+    default:
+        break;
+    }
+
+    /* 2. Next-state transition function delta_2(uart_status, inputs) */
+    switch (uart_status) {
+    case UART_WAIT_RST:
+        if (command_flag == 1) {
+            command_flag = 0;
+            if (command_data == CMD_RST) {
+                uart_status = UART_READ_ADC;
+            }
+        }
+        break;
+
+    case UART_READ_ADC:
+        uart_status = UART_SEND_ADC;
+        break;
+
+    case UART_SEND_ADC:
+        uart_status = UART_WAIT_OK;
+        break;
+
+    case UART_WAIT_OK:
+        if (command_flag == 1) {
+            command_flag = 0;
+            if (command_data == CMD_OK) {
+                uart_status = UART_WAIT_RST;
+            } else {
+                uart_status = UART_SEND_ADC;
+            }
+        } else if (timer1_flag == 1) {
+            uart_status = UART_SEND_ADC;
+        }
+        break;
+
+    default:
+        uart_status = UART_WAIT_RST;
+        break;
+    }
+}
+\end{code}
+
+\subsection{Interrupt Callbacks and Main Loop (\texttt{main.c})}
+Alongside \texttt{HAL\_UART\_RxCpltCallback()} (Program 1.4), \texttt{HAL\_UART\_ErrorCallback()} clears any hardware overrun flag (\texttt{ORE}) and immediately re-arms \texttt{HAL\_UART\_Receive\_IT()} so reception never stalls under rapid key bursts.
+\begin{code}
+/* Core/Src/main.c */
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
+    if (huart->Instance == USART2) {
+        buffer[index_buffer++] = temp;
+        if (index_buffer == 30U) {
+            index_buffer = 0U;
+        }
+        buffer_flag = 1U;
+        (void)HAL_UART_Receive_IT(&huart2, &temp, 1U);
+    }
+}
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
+    if (huart->Instance == USART2) {
+        __HAL_UART_CLEAR_OREFLAG(huart);
+        (void)HAL_UART_Receive_IT(&huart2, &temp, 1U);
+    }
+}
+
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
+    if (htim->Instance == TIM2) {
+        timer_run();
+        timer_run1();
+    }
+}
+
+/* Inside main() */
+HAL_TIM_Base_Start_IT(&htim2);
+HAL_ADC_Start(&hadc1);
+HAL_UART_Receive_IT(&huart2, &temp, 1U);
+setTimer0(500);
+
+while (1) {
+    if (buffer_flag == 1) {
+        command_parser_fsm();
+        buffer_flag = 0;
+    }
+    uart_communiation_fsm();
+
+    if (timer0_flag == 1) {
+        HAL_GPIO_TogglePin(LED_YELLOW_GPIO_Port, LED_YELLOW_Pin);
+        setTimer0(500);
+    }
+}
+\end{code}
+
+\clearpage
+\section{Proteus Simulation and Verification}
+
+The compiled firmware (\texttt{Debug/LAB5.hex}) was simulated in Proteus on the \texttt{STM32F103C6} ($8\text{ MHz}$ crystal) with \texttt{USART2} connected to a Virtual Terminal (\texttt{9600-8-N-1}) and \texttt{PA0} driven by the voltage-follower potentiometer circuit (\texttt{RV1}, \texttt{U2}, \texttt{R1}).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.92\linewidth,height=0.33\textheight,keepaspectratio]{graphics/proteus_running.png}
+    \caption{Proteus simulation circuit running with \texttt{LED\_YELLOW} active and \texttt{ADC0 = 1.65 V} ($50\%$ on \texttt{RV1}).}
+    \label{fig:proteus_running}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.42\linewidth,height=0.33\textheight,keepaspectratio]{graphics/terminal_result.png}
+    \caption{Virtual Terminal output confirming \texttt{!RST\#} recognition, \texttt{!ADC=1595\#} formatting, and $3\text{ s}$ retransmission keeping the previous packet value.}
+    \label{fig:terminal_result}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \caption{Verification test cases on the Proteus simulation platform.}
+    \label{tab:test_cases}
+    \small
+    \begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{5.2cm}>{\raggedright\arraybackslash}p{5.8cm}@{}}
+        \toprule
+        \textbf{Test Case} & \textbf{Input / Action} & \textbf{Observed Behavior} \\
+        \midrule
+        Initial Idle State & Start simulation without commands & LED \texttt{D1} blinks every $500\text{ ms}$; FSM 1 starts in $q_0$, FSM 2 waits in $s_0$ (\texttt{UART\_WAIT\_RST}). \\
+        Valid Request (\texttt{!RST\#}) & Type \texttt{!RST\#} (or noisy prefix \texttt{!!!!RST\#}) & FSM 1 enters accepting state $q_7 \in F_1$ ($q_0 \to q_1 \to q_2 \to q_3 \to q_4 \to q_7$); FSM 2 runs $s_0 \to s_1 \to s_2 \to s_3$, printing \texttt{!ADC=<value>\#}. \\
+        3-Second Timeout & Adjust \texttt{RV1} without sending \texttt{!OK\#}, wait $3\text{ s}$ & FSM 2 cycles $s_3 \to s_2 \to s_3$ (bypassing $s_1$), repeating \texttt{!ADC=<value>\#} every $3\text{ s}$ with the \textbf{previous} \texttt{ADC\_value}. \\
+        Invalid Input While Waiting & Send non-\texttt{!OK\#} input (e.g., \texttt{!\#}, \texttt{!RST} + \texttt{Enter}) in $s_3$ & FSM 1 enters $q_9$ (\texttt{CMD\_NONE}); FSM 2 transitions $s_3 \to s_2 \to s_3$, immediately retransmitting previous \texttt{!ADC=<value>\#}. \\
+        Valid Acknowledgment & Type exact \texttt{!OK\#} & FSM 1 enters accepting state $q_8 \in F_1$ ($q_7 \to q_1 \to q_5 \to q_6 \to q_8$); FSM 2 returns $s_3 \to s_0$ and stops retransmission. \\
+        Subsequent Request & Type \texttt{!RST\#} again after \texttt{!OK\#} & FSM 1 re-enters $q_7$; FSM 2 passes through $s_1$ (\texttt{UART\_READ\_ADC}) and prints the updated \texttt{!ADC=<new\_value>\#}. \\
+        \bottomrule
+    \end{tabular}
+\end{table}

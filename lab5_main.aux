@@ -1,0 +1,34 @@
+\relax 
+\providecommand\hyper@newdestlabel[2]{}
+\providecommand\HyField@AuxAddToFields[1]{}
+\providecommand\HyField@AuxAddToCoFields[2]{}
+\providecommand \babel@aux [2]{\global \let \babel@toc \@gobbletwo }
+\@nameuse{bbl@beforestart}
+\babel@aux{english}{}
+\@writefile{toc}{\contentsline {section}{\numberline {1}Project Overview}{3}{section.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {2}Finite State Machine Design}{3}{section.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.1}FSM 1: Command Parser (\texttt  {command\_parser\_fsm})}{3}{subsection.2.1}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {2.1}{\ignorespaces Minimal 10-state Moore automaton diagram with accepting states $F_1 = \{q_7, q_8\}$ for \texttt  {command\_parser\_fsm()}.}}{4}{figure.caption.2}\protected@file@percent }
+\providecommand*\caption@xref[2]{\@setref\relax\@undefined{#1}}
+\newlabel{fig:cmd_parser_fsm}{{2.1}{4}{Minimal 10-state Moore automaton diagram with accepting states $F_1 = \{q_7, q_8\}$ for \texttt {command\_parser\_fsm()}}{figure.caption.2}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {2.1}{\ignorespaces Complete Moore transition ($\delta _1$) and state-output ($\lambda _1$) table of \texttt  {command\_parser\_fsm()}. Asterisk ($^*$) marks accepting states $F_1 = \{q_7, q_8\}$.}}{5}{table.caption.3}\protected@file@percent }
+\newlabel{tab:parser_table}{{2.1}{5}{Complete Moore transition ($\delta _1$) and state-output ($\lambda _1$) table of \texttt {command\_parser\_fsm()}. Asterisk ($^*$) marks accepting states $F_1 = \{q_7, q_8\}$}{table.caption.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.2}FSM 2: UART Communication (\texttt  {uart\_communiation\_fsm})}{6}{subsection.2.2}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {2.2}{\ignorespaces 4-state pure Moore FSM diagram for \texttt  {uart\_communiation\_fsm()} using standard Moore split-circle notation (state above, output below).}}{6}{figure.caption.4}\protected@file@percent }
+\newlabel{fig:uart_comm_fsm}{{2.2}{6}{4-state pure Moore FSM diagram for \texttt {uart\_communiation\_fsm()} using standard Moore split-circle notation (state above, output below)}{figure.caption.4}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {2.2}{\ignorespaces Pure Moore state-output ($\lambda _2$) and transition ($\delta _2$) table of \texttt  {uart\_communiation\_fsm()}.}}{7}{table.caption.5}\protected@file@percent }
+\newlabel{tab:uart_table}{{2.2}{7}{Pure Moore state-output ($\lambda _2$) and transition ($\delta _2$) table of \texttt {uart\_communiation\_fsm()}}{table.caption.5}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {3}Modular Project Implementation}{8}{section.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}Shared Definitions (\texttt  {global.h} and \texttt  {global.c})}{8}{subsection.3.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}Software Timer (\texttt  {software\_timer.c})}{9}{subsection.3.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.3}Moore Command Parser (\texttt  {command\_parser\_fsm.c})}{10}{subsection.3.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.4}Moore UART Communication (\texttt  {uart\_communication\_fsm.c})}{12}{subsection.3.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.5}Interrupt Callbacks and Main Loop (\texttt  {main.c})}{14}{subsection.3.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {4}Proteus Simulation and Verification}{16}{section.4}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {4.1}{\ignorespaces Proteus simulation circuit running with \texttt  {LED\_YELLOW} active and \texttt  {ADC0 = 1.65 V} ($50\%$ on \texttt  {RV1}).}}{16}{figure.caption.6}\protected@file@percent }
+\newlabel{fig:proteus_running}{{4.1}{16}{Proteus simulation circuit running with \texttt {LED\_YELLOW} active and \texttt {ADC0 = 1.65 V} ($50\%$ on \texttt {RV1})}{figure.caption.6}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {4.2}{\ignorespaces Virtual Terminal output confirming \texttt  {!RST\#} recognition, \texttt  {!ADC=1595\#} formatting, and $3\text  { s}$ retransmission keeping the previous packet value.}}{16}{figure.caption.7}\protected@file@percent }
+\newlabel{fig:terminal_result}{{4.2}{16}{Virtual Terminal output confirming \texttt {!RST\#} recognition, \texttt {!ADC=1595\#} formatting, and $3\text { s}$ retransmission keeping the previous packet value}{figure.caption.7}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {4.1}{\ignorespaces Verification test cases on the Proteus simulation platform.}}{17}{table.caption.8}\protected@file@percent }
+\newlabel{tab:test_cases}{{4.1}{17}{Verification test cases on the Proteus simulation platform}{table.caption.8}{}}
+\gdef \@abspage@last{17}

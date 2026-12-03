@@ -1,0 +1,12 @@
+\babel@toc {english}{}\relax 
+\contentsline {section}{\numberline {1}Project Overview}{3}{section.1}%
+\contentsline {section}{\numberline {2}Finite State Machine Design}{3}{section.2}%
+\contentsline {subsection}{\numberline {2.1}FSM 1: Command Parser (\texttt {command\_parser\_fsm})}{3}{subsection.2.1}%
+\contentsline {subsection}{\numberline {2.2}FSM 2: UART Communication (\texttt {uart\_communiation\_fsm})}{6}{subsection.2.2}%
+\contentsline {section}{\numberline {3}Modular Project Implementation}{8}{section.3}%
+\contentsline {subsection}{\numberline {3.1}Shared Definitions (\texttt {global.h} and \texttt {global.c})}{8}{subsection.3.1}%
+\contentsline {subsection}{\numberline {3.2}Software Timer (\texttt {software\_timer.c})}{9}{subsection.3.2}%
+\contentsline {subsection}{\numberline {3.3}Moore Command Parser (\texttt {command\_parser\_fsm.c})}{10}{subsection.3.3}%
+\contentsline {subsection}{\numberline {3.4}Moore UART Communication (\texttt {uart\_communication\_fsm.c})}{12}{subsection.3.4}%
+\contentsline {subsection}{\numberline {3.5}Interrupt Callbacks and Main Loop (\texttt {main.c})}{14}{subsection.3.5}%
+\contentsline {section}{\numberline {4}Proteus Simulation and Verification}{16}{section.4}%
